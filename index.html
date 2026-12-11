@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Rotating Isometric Cubes</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #f2f2f2;
+    overflow: hidden;
+  }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// ---------- Settings ----------
+const EDGE = 60;          // cube size in pixels
+const TURN_TIME = 0.9;    // seconds for one 90° turn
+const PAUSE_TIME = 1.2;   // seconds of rest between turns
+const STRIPES = 9;        // number of lines on the striped faces
+const LIGHT = '#ececec', DARK = '#111', LINE = '#111';
+
+// ---------- Cube geometry ----------
+const V = [];
+for (let i = 0; i < 8; i++) {
+  V.push([(i & 1) - 0.5, ((i >> 1) & 1) - 0.5, ((i >> 2) & 1) - 0.5]);
+}
+// vertices (ordered around the face), outward normal, style
+const FACES = [
+  { v: [1, 3, 7, 5], n: [ 1, 0, 0], s: 'stripe' },
+  { v: [0, 2, 6, 4], n: [-1, 0, 0], s: 'stripe' },
+  { v: [2, 3, 7, 6], n: [ 0, 1, 0], s: 'light'  },
+  { v: [0, 1, 5, 4], n: [ 0,-1, 0], s: 'light'  },
+  { v: [4, 5, 7, 6], n: [ 0, 0, 1], s: 'dark'   },
+  { v: [0, 1, 3, 2], n: [ 0, 0,-1], s: 'dark'   },
+];
+
+// ---------- Math helpers ----------
+function rotAxis(p, axis, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const [x, y, z] = p;
+  if (axis === 0) return [x, y * c - z * s, y * s + z * c];
+  if (axis === 1) return [x * c + z * s, y, -x * s + z * c];
+  return [x * c - y * s, x * s + y * c, z];
+}
+const ISO_Y = Math.PI / 4;
+const ISO_X = Math.atan(1 / Math.SQRT2); // ≈ 35.26° → true isometric view
+function toView(p) {
+  return rotAxis(rotAxis(p, 1, ISO_Y), 0, ISO_X);
+}
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+// ---------- Grid of cubes ----------
+let cubes = [];
+function build() {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+  cubes = [];
+  const w = EDGE * Math.SQRT2;                       // hexagon width
+  const h = 1.5 * EDGE * Math.sqrt(2 / 3);           // row spacing
+  const rows = Math.ceil(canvas.height / h) + 2;
+  const cols = Math.ceil(canvas.width / w) + 2;
+  for (let r = -1; r < rows; r++) {
+    for (let c = -1; c < cols; c++) {
+      cubes.push({
+        x: c * w + (r % 2 ? w / 2 : 0),
+        y: r * h,
+        axis: Math.floor(Math.random() * 3),          // X, Y or Z
+        dir: Math.random() < 0.5 ? 1 : -1,           // direction
+        offset: Math.random() * (TURN_TIME + PAUSE_TIME) * 3,
+        speed: 0.8 + Math.random() * 0.5,
+      });
+    }
+  }
+}
+
+// ---------- Drawing ----------
+function drawFace(pts, style) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  ctx.fillStyle = style === 'dark' ? DARK : LIGHT;
+  ctx.fill();
+
+  if (style === 'stripe') {
+    // lines that stay attached to the face while it rotates
+    ctx.beginPath();
+    for (let k = 1; k < STRIPES; k++) {
+      const t = k / STRIPES;
+      const a = [pts[0][0] + (pts[1][0] - pts[0][0]) * t, pts[0][1] + (pts[1][1] - pts[0][1]) * t];
+      const b = [pts[3][0] + (pts[2][0] - pts[3][0]) * t, pts[3][1] + (pts[2][1] - pts[3][1]) * t];
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = LINE;
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = LINE;
+  ctx.stroke();
+}
+
+function drawCube(cube, time) {
+  // turn 90°, pause, turn again… forever
+  const cycle = TURN_TIME + PAUSE_TIME;
+  const t = time * cube.speed + cube.offset;
+  const n = Math.floor(t / cycle);
+  const f = Math.min((t % cycle) / TURN_TIME, 1);
+  const angle = (n + ease(f)) * (Math.PI / 2) * cube.dir;
+
+  const proj = V.map(p => {
+    const v = toView(rotAxis(p, cube.axis, angle));
+    return [cube.x + v[0] * EDGE, cube.y - v[1] * EDGE];
+  });
+
+  for (const face of FACES) {
+    const nz = toView(rotAxis(face.n, cube.axis, angle))[2];
+    if (nz > 0.001) drawFace(face.v.map(i => proj[i]), face.s);
+  }
+}
+
+function frame(ms) {
+  const time = ms / 1000;
+  ctx.fillStyle = '#f2f2f2';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (const cube of cubes) drawCube(cube, time);
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', build);
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
